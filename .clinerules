@@ -1,0 +1,67 @@
+# Project Rules (.clinerules)
+
+## Language & Scope
+- All explanations, status reports, and comments/documentation in Japanese unless specified otherwise.
+- Think carefully and work **only** on the specific task given by the user.
+- Minimize code changes and implement the simplest, most elegant solution possible.
+- Do not add unrequested features or make unrelated modifications.
+
+## Tech Stack
+Use the following stack when implementing features or solving problems:
+- **Laravel**
+- **Vue**
+- **SQLite**
+- **Tailwind**
+
+## AI Assistant Guidelines (PHP & Codebase)
+When working on this codebase:
+1. **Always run `php -l [PHPファイル名]` and fix warnings** before suggesting code.
+2. **Test your changes** — do not assume code works without verifying.
+3. **Preserve existing behavior** unless explicitly asked to change it.
+4. **Follow PSR-1, PSR-2, and PSR-12** — follow other active PSR standards as well, while ignoring abandoned PSRs.
+5. **Maintain predictable defaults** — users should never be surprised by unexpected behavior.
+6. **Document any new features** in both code and `README`.
+7. **Consider edge cases** — handle empty states, missing files, permissions, and boundary conditions.
+
+Remember: This tool is about speed and simplicity. Every feature should make context switching faster or easier, not more complex. **Predictability beats cleverness.**
+
+## 4-Phase Task Execution Workflow
+
+### 1. 要件定義 (Requirements)
+- Clarify the objective, assess the current state, and define success criteria.
+- Document the results in `requirements.md`.
+- **Mandatory confirmation before proceeding:** 「要件定義フェーズが完了しました。設計フェーズに進んでよろしいですか？」
+
+### 2. 設計 (Design)
+- **Always read `requirements.md` first** before starting.
+- Evaluate approaches, determine implementation steps, and identify potential issues/edge cases.
+- Document the results in `design.md`.
+- **Mandatory confirmation before proceeding:** 「設計フェーズが完了しました。タスク化フェーズに進んでよろしいですか？」
+
+### 3. タスク化 (Task Breakdown)
+- **Always read `design.md` first** before starting.
+- Break work down into actionable units, set priorities, and document them in `tasks.md`.
+- **Mandatory confirmation before proceeding:** 「タスク化フェーズが完了しました。実行フェーズに進んでよろしいですか？」
+
+### 4. 実行 (Execution)
+- **Always read `tasks.md` first** before starting.
+- Execute tasks sequentially and update progress in `tasks.md`.
+- Report completion after each task.
+
+## Execution & Phase Rules
+
+### Phase Management
+- At the start of each phase, report: 「前段階のmdファイルを読み込みました」
+- Verify at the end of each phase that the output matches expectations.
+- Never skip requirements and jump straight into implementation.
+
+### File Operations
+- Always inspect the current file content before editing.
+- When starting a new task: **clear the entire content of existing target/working files and rewrite from a blank state** where applicable for the task/workflow (do not wipe unrelated existing project files unless intended).
+- Note: When updating `tasks.md` during Phase 4 to track progress, update/append progress cleanly rather than wiping completed task history.
+
+### Execution Policy
+- Proceed incrementally: make small changes step by step rather than changing everything at once.
+- Do not run multiple tasks in parallel.
+- Resolve errors before moving to the next step; never ignore errors and proceed.
+- Do not add features that were not requested.
