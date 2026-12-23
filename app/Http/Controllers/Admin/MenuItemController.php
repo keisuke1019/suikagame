@@ -34,7 +34,11 @@ class MenuItemController extends Controller
 
     public function store(StoreMenuItemRequest $request): RedirectResponse
     {
-        $menuItem = MenuItem::create($request->validated());
+        $menuItem = MenuItem::create($request->safe()->except(['photo', 'remove_photo']));
+
+        if ($request->hasFile('photo')) {
+            $menuItem->update(['photo_path' => $request->file('photo')->store('menu-items', 'public')]);
+        }
 
         return redirect()
             ->route('admin.menu-items.index')
@@ -55,7 +59,18 @@ class MenuItemController extends Controller
     {
         $this->authorize('update', $menuItem);
 
-        $menuItem->update($request->validated());
+        $menuItem->update($request->safe()->except(['photo', 'remove_photo']));
+
+        $oldPath = $menuItem->photo_path;
+
+        if ($request->hasFile('photo')) {
+            // 差し替え: 新ファイルを保存してから旧ファイルを削除する
+            $menuItem->update(['photo_path' => $request->file('photo')->store('menu-items', 'public')]);
+            $menuItem->deletePhoto($oldPath);
+        } elseif ($request->boolean('remove_photo')) {
+            $menuItem->deletePhoto();
+            $menuItem->update(['photo_path' => null]);
+        }
 
         return redirect()
             ->route('admin.menu-items.index')
@@ -72,6 +87,8 @@ class MenuItemController extends Controller
                 ->with('error', "「{$menuItem->name}」は予約履歴で参照されているため削除できません。販売停止にしてください。");
         }
 
+        $photoPath = $menuItem->photo_path;
+
         try {
             $menuItem->delete();
         } catch (Throwable $exception) {
@@ -81,6 +98,9 @@ class MenuItemController extends Controller
                 ->route('admin.menu-items.index')
                 ->with('error', "「{$menuItem->name}」を削除できませんでした。販売停止にしてください。");
         }
+
+        // レコード削除成功後に写真ファイルも削除する
+        $menuItem->deletePhoto($photoPath);
 
         return redirect()
             ->route('admin.menu-items.index')

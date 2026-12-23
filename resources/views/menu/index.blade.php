@@ -39,7 +39,12 @@
                         <tbody>
                             @foreach ($items as $item)
                                 <tr class="border-t border-slate-100 align-top">
-                                    <td class="px-4 py-2 font-medium">{{ $item->name }}</td>
+                                    <td class="px-4 py-2">
+                                        <div class="flex items-center gap-3">
+                                            @include('menu-items._photo', ['item' => $item, 'size' => 'h-12 w-12'])
+                                            <span class="font-medium">{{ $item->name }}</span>
+                                        </div>
+                                    </td>
                                     <td class="px-4 py-2 text-slate-600">
                                         {{ $item->description ?: '—' }}
                                     </td>

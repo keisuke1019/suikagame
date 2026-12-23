@@ -29,12 +29,14 @@ class MenuItemAdminTest extends TestCase
             'description' => '唐揚げ 5 個',
             'is_active' => '1',
             'sort_order' => 3,
+            'daily_limit' => 15,
         ])->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('menu_items', [
             'name' => '唐揚げ定食',
             'price' => 850,
             'is_active' => true,
+            'daily_limit' => 15,
         ]);
     }
 
@@ -49,12 +51,14 @@ class MenuItemAdminTest extends TestCase
             'description' => null,
             'is_active' => '0',
             'sort_order' => 1,
+            'daily_limit' => 8,
         ])->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('menu_items', [
             'id' => $item->id,
             'price' => 600,
             'is_active' => false,
+            'daily_limit' => 8,
         ]);
     }
 

@@ -41,14 +41,14 @@ class DatabaseSeeder extends Seeder
         ];
 
         $menuItems = [
-            ['name' => '日替わり定食', 'category' => '定食', 'price' => 750, 'sort_order' => 1, 'description' => '主菜・副菜2品・ご飯・味噌汁付き'],
-            ['name' => '生姜焼き定食', 'category' => '定食', 'price' => 800, 'sort_order' => 2, 'description' => '豚の生姜焼きと小鉢セット'],
-            ['name' => 'カレーライス', 'category' => '定食', 'price' => 600, 'sort_order' => 3, 'description' => '中辛。トッピングはカウンターで'],
-            ['name' => 'うどん（熱い）', 'category' => '麺類', 'price' => 450, 'sort_order' => 1, 'description' => 'つゆは少なめにもできます'],
-            ['name' => 'そば（冷たい）', 'category' => '麺類', 'price' => 480, 'sort_order' => 2, 'description' => null],
-            ['name' => 'ポテトサラダ', 'category' => '軽食', 'price' => 250, 'sort_order' => 1, 'description' => '単品注文はこちら'],
-            ['name' => 'プリン', 'category' => 'デザート', 'price' => 200, 'sort_order' => 1, 'description' => '日持ちするため予約推奨'],
-            ['name' => '麦茶（500ml）', 'category' => '飲料', 'price' => 150, 'sort_order' => 1, 'description' => '冷たい'],
+            ['name' => '日替わり定食', 'category' => '定食', 'price' => 750, 'sort_order' => 1, 'daily_limit' => 20, 'description' => '主菜・副菜2品・ご飯・味噌汁付き'],
+            ['name' => '生姜焼き定食', 'category' => '定食', 'price' => 800, 'sort_order' => 2, 'daily_limit' => 15, 'description' => '豚の生姜焼きと小鉢セット'],
+            ['name' => 'カレーライス', 'category' => '定食', 'price' => 600, 'sort_order' => 3, 'daily_limit' => 25, 'description' => '中辛。トッピングはカウンターで'],
+            ['name' => 'うどん（熱い）', 'category' => '麺類', 'price' => 450, 'sort_order' => 1, 'daily_limit' => 20, 'description' => 'つゆは少なめにもできます'],
+            ['name' => 'そば（冷たい）', 'category' => '麺類', 'price' => 480, 'sort_order' => 2, 'daily_limit' => 15, 'description' => null],
+            ['name' => 'ポテトサラダ', 'category' => '軽食', 'price' => 250, 'sort_order' => 1, 'daily_limit' => 10, 'description' => '単品注文はこちら'],
+            ['name' => 'プリン', 'category' => 'デザート', 'price' => 200, 'sort_order' => 1, 'daily_limit' => 12, 'description' => '日持ちするため予約推奨'],
+            ['name' => '麦茶（500ml）', 'category' => '飲料', 'price' => 150, 'sort_order' => 1, 'daily_limit' => null, 'description' => '冷たい'],
         ];
 
         foreach ($menuItems as $item) {

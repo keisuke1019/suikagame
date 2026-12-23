@@ -81,6 +81,48 @@
         </div>
     </section>
 
+    <section class="mt-6">
+        <h2 class="text-base font-semibold text-slate-700">商品別の予約数 / 上限</h2>
+
+        @if (count($itemAvailability) === 0)
+            <div class="mt-2 rounded border border-slate-200 bg-white p-6 text-sm text-slate-600">
+                販売中のメニューがありません。
+            </div>
+        @else
+            <div class="mt-2 overflow-x-auto rounded border border-slate-200 bg-white">
+                <table class="w-full text-sm">
+                    <thead class="bg-slate-100 text-left text-slate-600">
+                        <tr>
+                            <th class="px-4 py-2 font-medium">商品</th>
+                            <th class="px-4 py-2 text-right font-medium">1日上限</th>
+                            <th class="px-4 py-2 text-right font-medium">予約済</th>
+                            <th class="px-4 py-2 text-right font-medium">残り</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($itemAvailability as $entry)
+                            @php
+                                $overLimit = $entry['remaining'] !== null && $entry['used'] > $entry['daily_limit'];
+                            @endphp
+                            <tr class="border-t border-slate-100">
+                                <td class="px-4 py-2 font-medium">{{ $entry['name'] }}</td>
+                                <td class="px-4 py-2 text-right tabular-nums">
+                                    {{ $entry['daily_limit'] === null ? '上限なし' : $entry['daily_limit'].' 個' }}
+                                </td>
+                                <td class="px-4 py-2 text-right tabular-nums {{ $overLimit ? 'font-semibold text-red-700' : '' }}">
+                                    {{ $entry['used'] }}
+                                </td>
+                                <td class="px-4 py-2 text-right tabular-nums {{ $entry['remaining'] === 0 ? 'font-semibold text-red-700' : '' }}">
+                                    {{ $entry['remaining'] === null ? '制限なし' : $entry['remaining'] }}
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+    </section>
+
     <section class="mt-8">
         <h2 class="text-base font-semibold text-slate-700">予約一覧</h2>
 

@@ -15,12 +15,12 @@
 
 | 機能 | 内容 | ルート |
 | --- | --- | --- |
-| メニュー閲覧 | カテゴリ別の商品一覧（価格・説明）。**ログイン不要** | `GET /menu` |
-| 予約作成 | 日付と受取スロットを選び、数量を Vue フォームで入力 | `GET /reservations/create` → `POST /reservations` |
-| 残枠取得 | 指定日のスロット別「予約済 / 上限 / 残り / 受付可否」を JSON で返す（フォームが AJAX で利用） | `GET /reservations/availability?date=Y-m-d` |
+| メニュー閲覧 | カテゴリ別の商品一覧（価格・説明・写真）。**ログイン不要** | `GET /menu` |
+| 予約作成 | 日付と受取スロットを選び、数量を Vue フォームで入力（商品別の本日残り数を表示） | `GET /reservations/create` → `POST /reservations` |
+| 残枠取得 | 指定日のスロット別「予約済 / 上限 / 残り / 受付可否」と商品別 1 日上限の残数を JSON で返す | `GET /reservations/availability?date=Y-m-d` |
 | マイ予約 | 自分の予約一覧（今後の予約 / 履歴）と詳細、締切前ならキャンセル | `GET /`・`GET /reservations/{id}`・`POST /reservations/{id}/cancel` |
-| 予約管理（管理者） | 日別のスロット別枠状況と予約一覧、ステータス遷移（受注待ち → 確定 → 受取済 / キャンセル） | `GET /admin/reservations`・`POST /admin/reservations/{id}/status` |
-| メニュー管理（管理者） | 商品の追加・編集・販売停止・削除（予約履歴で参照中の商品は削除不可） | `/admin/menu-items` |
+| 予約管理（管理者） | 日別のスロット別枠状況、商品別の予約数 / 上限、予約一覧とステータス遷移（受注待ち → 確定 → 受取済 / キャンセル） | `GET /admin/reservations`・`POST /admin/reservations/{id}/status` |
+| メニュー管理（管理者） | 商品の追加・編集・販売停止・削除（予約履歴で参照中の商品は削除不可）、写真のアップロード / 差し替え / 削除、1 日注文上限の設定 | `/admin/menu-items` |
 | 認証 | 新規登録 / ログイン / ログアウト | `/register`・`/login`・`POST /logout` |
 
 ### 動作要件
@@ -40,6 +40,7 @@ cp .env.example .env        # 既に .env がある場合はスキップ
 php artisan key:generate
 
 php artisan migrate --seed  # テーブル作成 + デモデータ投入
+php artisan storage:link    # 写真の配信に必要（public/storage -> storage/app/public）
 npm run build               # 本番用（開発中は `npm run dev`）
 
 php artisan serve           # http://127.0.0.1:8000
@@ -49,7 +50,7 @@ Docker でまとめて起動する場合:
 
 ```bash
 docker compose up -d --build
-docker compose exec app bash -lc "cd /var/www/html/laravel-app && composer install && npm install && php artisan migrate --seed && php artisan serve --host=0.0.0.0 --port=8000"
+docker compose exec app bash -lc "cd /var/www/html/laravel-app && composer install && npm install && php artisan migrate --seed && php artisan storage:link && php artisan serve --host=0.0.0.0 --port=8000"
 ```
 
 ### デモアカウント（`php artisan db:seed` 投入分）
@@ -65,7 +66,7 @@ docker compose exec app bash -lc "cd /var/www/html/laravel-app && composer insta
 ### テスト実行
 
 ```bash
-php artisan test        # 全 40 ケース（Unit + Feature）
+php artisan test        # 全 63 ケース（Unit + Feature）
 npm run build           # Vite ビルド確認
 ```
 
@@ -85,6 +86,36 @@ npm run build           # Vite ビルド確認
 | `max_quantity_per_item` | `10` | 1 商品あたりの数量上限 |
 | `categories` | 定食 / 麺類 / 軽食 / デザート / 飲料 | メニュー管理のカテゴリ選択肢 |
 
+### メニュー写真（管理者）
+
+| 項目 | 仕様 |
+| --- | --- |
+| 登録数 | 1 商品につき 1 枚（アップロードで差し替え） |
+| 対応形式 | JPEG / PNG / WebP（拡張子ではなく finfo による内容判定で検証） |
+| サイズ上限 | 4 MB（4096 KB） |
+| 保存先 | `storage/app/public/menu-items/`（`public` ディスク）。DB には相対パスを保存 |
+| 配信 | `public/storage` 経由（`php artisan storage:link` が必要） |
+| 画像加工 | リサイズ・トリミング・サムネイル生成は行わない（PHP の `gd` / `imagick` 未導入）。表示サイズは CSS で制御 |
+| 表示箇所 | 公開メニュー一覧、予約フォーム（Vue）、管理者の商品一覧・編集画面 |
+| 画像なし | 商品名 1 文字のプレースホルダーを表示 |
+| ファイル欠損 | DB にパスが残っていても実ファイルがなければ画像を出さない（編集画面に警告） |
+
+- 写真のアップロード・削除ができるのは管理者だけです（`admin` ミドルウェア + Policy）。
+- 商品を削除した場合のみ、写真ファイルも合わせて削除されます。
+
+### 1 日注文上限（`menu_items.daily_limit`）
+
+| 項目 | 仕様 |
+| --- | --- |
+| 意味 | 1 商品あたりの 1 日あたり注文上限（個数） |
+| 空欄（NULL） | 上限なし（無制限） |
+| 設定範囲 | 1〜9999（0 は不可。受付を止めたい場合は「販売停止」を使う） |
+| 集計対象 | 同一日の `pending`（受注待ち）・`confirmed`（確定）・`picked_up`（受取済）の明細数量合計 |
+| 集計外 | `cancelled`（キャンセル）のみ。キャンセルすると即座に枠が戻ります |
+| 時間枠との関係 | スロット枠（`slot_capacity`）とは**独立**。両方を満たす予約のみ成立します |
+| 超過時 | 予約全体を拒否（部分成立なし）。該当商品に「予約上限 n 個のうち m 個が予約済み（残り k 個）」を表示 |
+| 上限引き下げ | 既存予約は自動キャンセルしません。管理者の予約管理画面で「予約済 / 上限」が超過表示になります |
+
 ### 補足
 
 - 枠は「予約件数」ではなく「明細数量の合計」で消費します。キャンセル済みの予約は枠を消費しません。
@@ -92,6 +123,8 @@ npm run build           # Vite ビルド確認
 - 予約番号（`R-XXXXXX`）は一意制約付きで採番し、衝突時はリトライします。
 - 時刻は `APP_TIMEZONE=Asia/Tokyo` で扱います。
 - 商品は削除せず「販売停止（`is_active = false`）」にすると、既存予約の履歴はそのまま保持されます。
+- 写真の URL はリクエストのホストから組み立てるため、`php artisan serve` のホスト / ポートが変わっても画像は正しい URL で配信されます。
+- 写真のアップロードは `php artisan storage:link` 後に `/storage/menu-items/...` として配信されます（`storage/app/public` 以下は `.gitignore` 対象です）。
 
 ---
 

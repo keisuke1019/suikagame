@@ -5,7 +5,7 @@
 @section('content')
     <h1 class="text-xl font-semibold">商品を追加</h1>
 
-    <form method="POST" action="{{ route('admin.menu-items.store') }}"
+    <form method="POST" action="{{ route('admin.menu-items.store') }}" enctype="multipart/form-data"
           class="mt-4 rounded border border-slate-200 bg-white p-4">
         @csrf
 

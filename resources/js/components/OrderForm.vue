@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 const props = defineProps({
     menuItems: { type: Array, required: true },
     availability: { type: Array, required: true },
+    itemAvailability: { type: Array, default: () => [] },
     quantities: { type: Object, required: true },
     selectedDate: { type: String, required: true },
     selectedSlot: { type: String, required: true },
@@ -20,6 +21,7 @@ const date = ref(props.selectedDate);
 const slot = ref(props.selectedSlot);
 const quantities = ref({ ...props.quantities });
 const availability = ref(props.availability);
+const itemAvailability = ref(props.itemAvailability);
 const loading = ref(false);
 const loadError = ref('');
 
@@ -59,6 +61,38 @@ const overSlotLimit = computed(
     () => slotInfo.value !== null && totalQuantity.value > slotInfo.value.remaining,
 );
 
+const itemLimits = computed(
+    () => new Map(itemAvailability.value.map((entry) => [entry.id, entry])),
+);
+
+function remainingFor(id) {
+    return itemLimits.value.get(id)?.remaining ?? null;
+}
+
+function maxFor(id) {
+    const remaining = remainingFor(id);
+
+    return remaining === null ? props.maxQuantity : Math.min(props.maxQuantity, remaining);
+}
+
+const overDailyLimit = computed(() =>
+    selected.value.some((entry) => {
+        const remaining = remainingFor(entry.item.id);
+
+        return remaining !== null && entry.quantity > remaining;
+    }),
+);
+
+function clampQuantities() {
+    const clamped = { ...quantities.value };
+
+    for (const id of Object.keys(clamped)) {
+        clamped[id] = Math.max(0, Math.min(maxFor(Number(id)), clamped[id] ?? 0));
+    }
+
+    quantities.value = clamped;
+}
+
 const canSubmit = computed(
     () =>
         slotInfo.value !== null &&
@@ -66,11 +100,12 @@ const canSubmit = computed(
         totalQuantity.value > 0 &&
         !overItemLimit.value &&
         !overSlotLimit.value &&
+        !overDailyLimit.value &&
         !loading.value,
 );
 
 function setQuantity(id, value) {
-    const next = Math.max(0, Math.min(props.maxQuantity, Number(value) || 0));
+    const next = Math.max(0, Math.min(maxFor(id), Number(value) || 0));
     quantities.value = { ...quantities.value, [id]: next };
 }
 
@@ -105,6 +140,8 @@ async function refreshAvailability() {
 
         const data = await response.json();
         availability.value = data.availability;
+        itemAvailability.value = data.items ?? [];
+        clampQuantities();
         pickDefaultSlot();
     } catch (error) {
         loadError.value = '残枠情報を取得できませんでした。時間をおいて再度お試しください。';
@@ -113,7 +150,10 @@ async function refreshAvailability() {
     }
 }
 
-onMounted(pickDefaultSlot);
+onMounted(() => {
+    clampQuantities();
+    pickDefaultSlot();
+});
 
 watch(date, refreshAvailability);
 </script>
@@ -178,10 +218,25 @@ watch(date, refreshAvailability);
                         </tr>
                         <tr v-for="item in items" :key="item.id" class="border-t border-slate-100 align-middle">
                             <td class="px-4 py-2">
-                                <span class="font-medium">{{ item.name }}</span>
-                                <span v-if="item.description" class="block text-xs text-slate-500">
-                                    {{ item.description }}
-                                </span>
+                                <div class="flex items-start gap-3">
+                                    <img v-if="item.photo_url" :src="item.photo_url" :alt="item.name"
+                                         class="h-12 w-12 rounded border border-slate-200 object-cover">
+                                    <span v-else
+                                          class="inline-flex h-12 w-12 items-center justify-center rounded border border-slate-200 bg-slate-100 text-xs font-semibold text-slate-400">
+                                        {{ item.name.charAt(0) }}
+                                    </span>
+                                    <div>
+                                        <span class="font-medium">{{ item.name }}</span>
+                                        <span v-if="item.description" class="block text-xs text-slate-500">
+                                            {{ item.description }}
+                                        </span>
+                                        <span v-if="remainingFor(item.id) !== null" class="mt-1 block text-xs"
+                                              :class="remainingFor(item.id) === 0 ? 'font-medium text-red-700' : 'text-slate-500'">
+                                            本日 残り {{ remainingFor(item.id) }} / 上限 {{ itemLimits.get(item.id).daily_limit }} 個
+                                            <template v-if="remainingFor(item.id) === 0">（受付終了）</template>
+                                        </span>
+                                    </div>
+                                </div>
                             </td>
                             <td class="px-4 py-2 text-right tabular-nums">{{ item.price.toLocaleString() }} 円</td>
                             <td class="px-4 py-2 text-right">
@@ -191,7 +246,7 @@ watch(date, refreshAvailability);
                                             @click="setQuantity(item.id, (quantities[item.id] ?? 0) - 1)">
                                         −
                                     </button>
-                                    <input type="number" :value="quantities[item.id] ?? 0" min="0" :max="maxQuantity"
+                                    <input type="number" :value="quantities[item.id] ?? 0" min="0" :max="maxFor(item.id)"
                                            class="w-16 rounded border border-slate-300 px-2 py-1 text-right"
                                            @input="setQuantity(item.id, $event.target.value)">
                                     <button type="button" aria-label="数量を増やす"
@@ -216,6 +271,9 @@ watch(date, refreshAvailability);
             </p>
             <p v-else-if="overSlotLimit" class="text-red-700">
                 選択した時間帯の残り枠（{{ slotInfo.remaining }} 個）を超える数量です。
+            </p>
+            <p v-else-if="overDailyLimit" class="text-red-700">
+                1 日注文上限を超える数量は予約できません。該当商品の「本日 残り」に合わせてください。
             </p>
 
             <dl class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">

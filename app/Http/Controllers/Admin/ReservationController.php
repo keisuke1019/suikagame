@@ -42,6 +42,7 @@ class ReservationController extends Controller
             'date' => $date,
             'status' => $validStatus,
             'availability' => $this->reservations->availability($date),
+            'itemAvailability' => $this->reservations->itemAvailability($date),
             'reservations' => $reservations,
             'groupedBySlot' => $reservations->groupBy('pickup_slot'),
             'statusOptions' => ReservationStatus::options(),

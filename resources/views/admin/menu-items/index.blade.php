@@ -20,9 +20,11 @@
             <table class="w-full text-sm">
                 <thead class="bg-slate-100 text-left text-slate-600">
                     <tr>
+                        <th class="px-4 py-2 font-medium">写真</th>
                         <th class="px-4 py-2 font-medium">商品名</th>
                         <th class="px-4 py-2 font-medium">カテゴリ</th>
                         <th class="px-4 py-2 text-right font-medium">価格</th>
+                        <th class="px-4 py-2 text-right font-medium">1日上限</th>
                         <th class="px-4 py-2 text-right font-medium">表示順</th>
                         <th class="px-4 py-2 font-medium">状態</th>
                         <th class="px-4 py-2 font-medium">操作</th>
@@ -32,6 +34,9 @@
                     @foreach ($menuItems as $item)
                         <tr class="border-t border-slate-100 align-middle">
                             <td class="px-4 py-2">
+                                @include('menu-items._photo', ['item' => $item, 'size' => 'h-12 w-12'])
+                            </td>
+                            <td class="px-4 py-2">
                                 <span class="font-medium">{{ $item->name }}</span>
                                 @if ($item->description)
                                     <span class="block text-xs text-slate-500">{{ $item->description }}</span>
@@ -39,6 +44,9 @@
                             </td>
                             <td class="px-4 py-2">{{ $item->category }}</td>
                             <td class="px-4 py-2 text-right tabular-nums">{{ number_format($item->price) }} 円</td>
+                            <td class="px-4 py-2 text-right tabular-nums">
+                                {{ $item->daily_limit === null ? '上限なし' : $item->daily_limit.' 個' }}
+                            </td>
                             <td class="px-4 py-2 text-right tabular-nums">{{ $item->sort_order }}</td>
                             <td class="px-4 py-2">
                                 @if ($item->is_active)

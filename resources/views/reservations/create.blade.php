@@ -18,6 +18,7 @@
         'category' => $item->category,
         'price' => $item->price,
         'description' => $item->description,
+        'photo_url' => $item->photoUrl(),
     ])->all();
 @endphp
 
@@ -35,6 +36,7 @@
         <div id="order-form"
              data-menu='@json($menuData)'
              data-availability='@json($availability)'
+             data-item-availability='@json($itemAvailability)'
              data-quantities='@json($quantities)'
              data-selected-date="{{ old('pickup_date', $selectedDate) }}"
              data-selected-slot="{{ old('pickup_slot', '') }}"

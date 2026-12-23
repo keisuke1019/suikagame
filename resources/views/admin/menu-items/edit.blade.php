@@ -5,7 +5,7 @@
 @section('content')
     <h1 class="text-xl font-semibold">商品を編集 <span class="text-base font-normal text-slate-500">{{ $menuItem->name }}</span></h1>
 
-    <form method="POST" action="{{ route('admin.menu-items.update', $menuItem) }}"
+    <form method="POST" action="{{ route('admin.menu-items.update', $menuItem) }}" enctype="multipart/form-data"
           class="mt-4 rounded border border-slate-200 bg-white p-4">
         @csrf
         @method('PUT')

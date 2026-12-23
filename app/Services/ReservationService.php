@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ReservationStatus;
+use App\Exceptions\DailyLimitException;
 use App\Exceptions\SlotFullException;
 use App\Models\MenuItem;
 use App\Models\Reservation;
@@ -53,7 +54,8 @@ class ReservationService
             ->map(fn (array $item): array => [
                 'menu_item_id' => (int) $item['menu_item_id'],
                 'quantity' => (int) $item['quantity'],
-            ]);
+            ])
+            ->values();
 
         $menuItems = MenuItem::query()
             ->active()
@@ -78,6 +80,10 @@ class ReservationService
                 ));
             } catch (SlotFullException $exception) {
                 throw ValidationException::withMessages(['pickup_slot' => $exception->getMessage()]);
+            } catch (DailyLimitException $exception) {
+                throw ValidationException::withMessages([
+                    "items.{$exception->itemIndex}.quantity" => $exception->getMessage(),
+                ]);
             } catch (QueryException $exception) {
                 if (! $this->isBusy($exception) || $attempt === self::MAX_LOCK_ATTEMPTS) {
                     throw ValidationException::withMessages([
@@ -114,6 +120,28 @@ class ReservationService
                 $capacity,
                 $used,
             ));
+        }
+
+        // 商品別の 1 日注文上限（キャンセル除く同一日の提供総数で判定）
+        $usedByItem = $this->usedQuantitiesByItem($date);
+
+        foreach ($requested as $index => $item) {
+            $menuItem = $menuItems[$item['menu_item_id']];
+
+            if (! $menuItem->isDailyLimited()) {
+                continue;
+            }
+
+            $itemUsed = $usedByItem[$item['menu_item_id']] ?? 0;
+
+            if ($itemUsed + $item['quantity'] > $menuItem->dailyLimit()) {
+                throw new DailyLimitException(
+                    (int) $index,
+                    $menuItem,
+                    (int) $menuItem->dailyLimit(),
+                    $itemUsed,
+                );
+            }
         }
 
         $reservation = new Reservation([
@@ -215,6 +243,69 @@ class ReservationService
             ];
         }, $this->schedule->slots());
     }
+
+    /**
+     * 同一日の明細数量合計を商品別に取得（キャンセル除く）.
+     *
+     * @return array<int, int> menu_item_id => 使用済数量
+     */
+    public function usedQuantitiesByItem(string $date): array
+    {
+        $rows = ReservationItem::query()
+            ->select('menu_item_id', DB::raw('SUM(quantity) as aggregate_used'))
+            ->whereHas('reservation', function ($query) use ($date): void {
+                $query->where('pickup_date', $date)
+                    ->where('status', '!=', ReservationStatus::Cancelled->value);
+            })
+            ->groupBy('menu_item_id')
+            ->get();
+
+        $used = [];
+
+        foreach ($rows as $row) {
+            $used[(int) $row->menu_item_id] = (int) $row->aggregate_used;
+        }
+
+        return $used;
+    }
+
+    /**
+     * 1 商品分の使用済数量（キャンセル除く）.
+     */
+    public function usedQuantityForItem(string $date, int $menuItemId): int
+    {
+        return $this->usedQuantitiesByItem($date)[$menuItemId] ?? 0;
+    }
+
+    /**
+     * 指定日付の商品別 残枠.
+     *
+     * @return list<array{id: int, name: string, daily_limit: int|null, used: int, remaining: int|null}>
+     */
+    public function itemAvailability(string $date): array
+    {
+        $used = $this->usedQuantitiesByItem($date);
+
+        return MenuItem::query()
+            ->active()
+            ->orderBy('category')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->map(function (MenuItem $item) use ($used): array {
+                $itemUsed = $used[$item->id] ?? 0;
+
+                return [
+                    'id' => $item->id,
+                    'name' => $item->name,
+                    'daily_limit' => $item->dailyLimit(),
+                    'used' => $itemUsed,
+                    'remaining' => $item->remainingFor($itemUsed),
+                ];
+            })
+            ->all();
+    }
+
 
     private function generateCode(): string
     {

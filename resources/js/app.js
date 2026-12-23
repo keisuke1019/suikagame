@@ -8,6 +8,7 @@ if (orderForm) {
     const {
         menu,
         availability,
+        itemAvailability,
         quantities,
         selectedDate,
         selectedSlot,
@@ -23,6 +24,7 @@ if (orderForm) {
     createApp(OrderForm, {
         menuItems: JSON.parse(menu),
         availability: JSON.parse(availability),
+        itemAvailability: itemAvailability ? JSON.parse(itemAvailability) : [],
         quantities: JSON.parse(quantities),
         selectedDate,
         selectedSlot,

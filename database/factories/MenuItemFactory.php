@@ -21,6 +21,8 @@ class MenuItemFactory extends Factory
             'price' => fake()->numberBetween(300, 1200),
             'is_active' => true,
             'sort_order' => 0,
+            'photo_path' => null,
+            'daily_limit' => null,
         ];
     }
 }

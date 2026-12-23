@@ -26,6 +26,9 @@ class StoreMenuItemRequest extends FormRequest
             'price' => ['required', 'integer', 'min:0', 'max:100000'],
             'is_active' => ['required', 'boolean'],
             'sort_order' => ['required', 'integer', 'min:0', 'max:9999'],
+            'photo' => ['nullable', 'image', 'mimes:jpeg,png,webp', 'max:4096'],
+            'remove_photo' => ['nullable', 'boolean'],
+            'daily_limit' => ['nullable', 'integer', 'min:1', 'max:9999'],
         ];
     }
 
@@ -41,6 +44,9 @@ class StoreMenuItemRequest extends FormRequest
             'price' => '価格',
             'is_active' => '販売状態',
             'sort_order' => '表示順',
+            'photo' => '写真',
+            'remove_photo' => '写真削除',
+            'daily_limit' => '1 日注文上限',
         ];
     }
 
@@ -65,6 +71,14 @@ class StoreMenuItemRequest extends FormRequest
             'sort_order.integer' => '表示順は整数で入力してください。',
             'sort_order.min' => '表示順は 0 以上で入力してください。',
             'sort_order.max' => '表示順は :max 以下で入力してください。',
+            'photo.required' => '写真を選択してください。',
+            'photo.image' => '写真は画像ファイル（JPEG・PNG・WebP）で指定してください。',
+            'photo.mimes' => '写真は JPEG・PNG・WebP のいずれかで指定してください。',
+            'photo.max' => '写真のサイズは :max KB 以下で指定してください。',
+            'remove_photo.boolean' => '写真削除の指定が不正です。',
+            'daily_limit.integer' => '1 日注文上限は整数で入力してください。',
+            'daily_limit.min' => '1 日注文上限は 1 以上で入力してください（受付を止めたい場合は販売停止にしてください）。',
+            'daily_limit.max' => '1 日注文上限は :max 以下で入力してください。',
         ];
     }
 }

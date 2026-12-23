@@ -1,212 +1,223 @@
-# 設計 — 食堂の注文予約システム
+# 設計 — メニュー写真とメニュー別 1 日注文上限
 
-前提: `requirements.md` の F-1〜F-12、Q1〜Q7 の提案値を承認済み（認証あり / 管理者あり / 時間スロット枠あり）。
+前提: `requirements.md` の F-A / F-B、Q1〜Q7 の提案値を承認済み（1 商品 1 画像 / `daily_limit` null = 無制限 / `picked_up` を算入 / 超過は予約全体を拒否 / 単位は個数）。
 
-## 1. アーキテクチャ方針と検討結果
+## 1. 方針と検討結果
 | 論点 | 採用案 | 却下案と理由 |
 | --- | --- | --- |
-| 認証 | 自前の Auth コントローラ 4 ルート（`Auth` ファサードのみ使用） | Breeze / Fortify → 新規依存の追加と既存挙動変更リスク |
-| フロント | Blade レイアウト + 注文フォームのみ Vue で部分マウント | Inertia / SPA → 要件に対して過剰、既存 Vite 構成を壊す |
-| 枠（キャパシティ） | `config/cafeteria.php` の固定値 + 予約明細の**前集計**で判定 | 在庫テーブル（menu×date×slot）や容量編集 CRUD → スコープ超過 |
-| 排他制御 | `DB::transaction()` 内の再集計（SQLite の書き込み直列化に依存） | `lockForUpdate()` → SQLite 非対応 |
-| 履歴整合性 | 明細に `unit_price` をスナップショット、メニュー削除は `restrictOnDelete` | Soft delete → 参照整合性は restrict で担保できるため不要 |
-| ドメインロジック | Service 層（`ReservationService` / `CafeteriaSchedule`）に集約、コントローラは薄く保つ | コントローラ直書き → 排他ロジックの再利用・テストが困難 |
+| 画像保存 | `public` ディスク（`storage/app/public/menu-items/`）に `UploadedFile::store()`、DB には相対パス | DB BLOB 保存 → 配信・キャッシュで不利 |
+| 画像加工 | 加工しない。形式・サイズ検証と CSS 表示制御のみ | `gd` / `imagick` 未導入。拡張導入や `intervention/image` 追加は新規依存でスコープ外 |
+| 上限の保持 | `menu_items.daily_limit`（nullable）に 1 列追加 | 日付別テーブル（`menu_item_daily_limits`）→ 要件は「毎日同じ上限」なので過剰 |
+| 上限なしの表現 | `NULL` = 無制限、値は 1〜9999 | `0` = 受付停止 → `is_active` と意味が重複し 0/NULL の二重表現になる |
+| 上限超過時 | 予約全体を拒否（該当行にエラー） | 超過商品だけ除外する部分成立 → 注文内容の暗黙の改変で予測可能性に反する |
+| 集計単位 | `reservation_items.quantity` の合計（キャンセル除く） | 予約件数ベース → 1 予約 10 個と 1 予約 1 個を同列に扱ってしまう |
+| 変更範囲 | 既存マイグレーションは変更せず、追加マイグレーション 1 本 | 既存マイグレーション書き換え → 既存 DB で再移行が必要になる |
 
-## 2. データモデル
+## 2. データモデル変更
 
-### users（既存 + 追加列）
-| 列 | 型 | 備考 |
+### menu_items（追加列のみ）
+| 列 | 型 | 意味 |
 | --- | --- | --- |
-| is_admin | boolean default false | 管理者フラグ。編集 UI は作らない（自己降格事故を避ける） |
+| photo_path | string(255) nullable | `public` ディスクからの相対パス（例 `menu-items/9Ax3KfQb.jpg`）。NULL = 画像なし |
+| daily_limit | unsignedInteger nullable | 1 日あたりの注文上限（個数）。NULL = 無制限 |
 
-### menu_items
-| 列 | 型 | 備考 |
-| --- | --- | --- |
-| id | id | |
-| name | string(100) | |
-| description | text nullable | |
-| category | string(50) | 定食 / 麺類 / 軽食 / デザート / 飲料 |
-| price | unsignedInteger | 円（税別表示、0 円 = サービス品許容） |
-| is_active | boolean default true | 販売停止は削除ではなくこれで行う |
-| sort_order | unsignedInteger default 0 | 一覧の表示順 |
-| timestamps | | |
+- マイグレーション: `add_photo_and_daily_limit_to_menu_items_table`（`up` で 2 列追加、`down` で削除）
+- 既存データはそのまま（`photo_path` / `daily_limit` は NULL で追加される）
 
-index: `(is_active, category, sort_order)`
-
-### reservations
-| 列 | 型 | 備考 |
-| --- | --- | --- |
-| id | id | |
-| user_id | foreignId → users `cascadeOnDelete` | |
-| code | string(12) unique | 予約番号 `R-XXXXXX`（受け渡し照合用） |
-| pickup_date | date | |
-| pickup_slot | time | `11:30` 形式（スロット開始時刻） |
-| status | string default `pending` | enum 値を保存 |
-| total_amount | unsignedInteger | 明細合計のスナップショット |
-| timestamps | | |
-
-index: `(pickup_date, pickup_slot, status)`
-
-### reservation_items
-| 列 | 型 | 備考 |
-| --- | --- | --- |
-| id | id | |
-| reservation_id | foreignId → reservations `cascadeOnDelete` | |
-| menu_item_id | foreignId → menu_items `restrictOnDelete` | 参照中のメニュー削除を DB レベルで防止 |
-| quantity | unsignedInteger | |
-| unit_price | unsignedInteger | 注文時点価格のスナップショット |
-
-index: `(reservation_id)`, `(menu_item_id)`
-
-## 3. ステータス状態遷移
-`App\Enums\ReservationStatus`（string backed enum、`label()` と `allowedTransitions()` を持つ）
-
-```
-pending ──> confirmed ──> picked_up
-   │            │
-   └──> cancelled <──┘        picked_up からの cancelled は禁止
-```
-- ユーザー操作: `pending|confirmed` かつ **スロット開始前** なら `cancelled` 可
-- 管理者操作: 上記遷移マップに従い `confirmed` / `picked_up` / `cancelled` へ変更可（締切無制限）
-
-## 4. ドメインロジック
-
-### config/cafeteria.php（単一の設定源）
+### MenuItem の追加要素
 ```php
-'open_time' => '11:00', 'close_time' => '14:00', 'slot_minutes' => 30,   // 11:00〜14:00 = 7スロット
-'slot_capacity' => 40,          // 1スロットあたりの提供個数上限（明細数量の合計）
-'reserve_lead_minutes' => 120,  // 開始の2時間前まで予約可
-'cancel_lead_minutes' => 0,     // 開始直前までキャンセル可
-'booking_horizon_days' => 14,   // 予約可能期間
-'max_items_per_reservation' => 5,
-'max_quantity_per_item' => 10,
+// fillable に photo_path / daily_limit を追加、casts に 'daily_limit' => 'integer'
+
+public function hasPhoto(): bool          // photo_path があり、かつ実ファイルが存在するか
+public function photoUrl(): ?string       // Storage::disk('public')->url($path) or null
+public function dailyLimit(): ?int        // null = 無制限
+public function remainingFor(string $date, int $used): ?int   // 上限 - 使用済（無制限なら null）
 ```
+- `photoUrl()` は `Storage::disk('public')->exists()` を確認してから URL を返す（ファイル欠損時に 404 画像を出さない）
+- URL は `asset('storage/'.$path)` で組み立てる（リクエストのホスト / ポートから生成）。`Storage::url()` は `APP_URL` 依存になるため、`php artisan serve` のポートと一致せず画像が 404 になる（実装時に確認）
 
-### App\Services\CafeteriaSchedule（状態なし・純粋ロジック）
-- `slots(): list<string>` — open〜close を slot_minutes で刻んだ `H:i` 一覧
-- `slotStart(string $date, string $slot): Carbon` — `Asia/Tokyo` で解決
-- `isBookable(Carbon $now, string $date, string $slot): bool` — `now <= start - reserve_lead`
-- `isCancellable(Carbon $now, Reservation $r): bool`
-- `remainingCapacity(int $used): int`
+## 3. 写真アップロード（管理者のみ）
 
-### App\Services\ReservationService
-- `create(User $user, array $data): Reservation`
-  1. `DB::transaction()` 内で実行
-  2. 締切チェック（`isBookable`）→ 違反なら `ValidationException`（`pickup_slot` に日本語エラー）
-  3. 同一 `(pickup_date, pickup_slot)` の `status in (pending, confirmed)` の明細数量合計 `used` を集計
-  4. `used + 新規合計 > slot_capacity` → `ValidationException`（`pickup_slot` に「この時間帯の枠が埋まっています（残り n 個）」）
-  5. `code` を衝突リトライ付きで採番し、予約 + 明細を作成（`total_amount` を確定）
-- `cancel(Reservation $r): void` — 所有権は Policy、締切とステータスはここで検証
-- `updateStatus(Reservation $r, ReservationStatus $to): void` — 遷移マップ外は `ValidationException`
-- `usedCapacity(string $date, string $slot): int` — 一覧・フォームの残り枠表示用
+### 入力
+`admin/menu-items` の create・edit フォームに追加（`enctype="multipart/form-data"`）
+- `photo`: file input（`accept="image/jpeg,image/png,image/webp"`）
+- `remove_photo`: checkbox（編集時のみ表示）
+- 編集画面には現在の写真をサムネイル表示（欠損時は「画像ファイルが見つかりません」）
 
-例外: `App\Exceptions\SlotFullException`（`ValidationException` に変換してフォーム上部に表示）
+### 保存ロジック（`Admin\MenuItemController`）
+| 状況 | 挙動 |
+| --- | --- |
+| create + `photo` あり | `$request->file('photo')->store('menu-items', 'public')` を `photo_path` に保存 |
+| update + `photo` あり | 新ファイルを保存 → 旧 `photo_path` を削除 → 新パスへ差し替え |
+| update + `remove_photo=1` かつ `photo` なし | 旧ファイルを削除 → `photo_path = null` |
+| update + どちらもなし | 写真に変更なし |
+| destroy（削除成功時） | 商品レコード削除後に `photo_path` のファイルも削除 |
 
-## 5. ルート一覧（routes/web.php）
-| Method | URI | Action | Middleware |
-| --- | --- | --- | --- |
-| GET | `/` | `ReservationController@index`（自分の予約一覧） | `auth` |
-| GET | `/menu` | `MenuItemController@index`（公開メニュー一覧） | — |
-| GET | `/reservations/create` | `ReservationController@create`（Vue フォーム） | `auth` |
-| GET | `/reservations/availability` | `ReservationController@availability`（JSON: 日付の残り枠） | `auth` |
-| POST | `/reservations` | `ReservationController@store` | `auth` |
-| GET | `/reservations/{reservation}` | `ReservationController@show` | `auth` + policy |
-| POST | `/reservations/{reservation}/cancel` | `ReservationController@cancel` | `auth` + policy |
-| GET | `/admin/reservations` | `Admin\ReservationController@index`（日付・スロット別の集計と一覧） | `auth`, `admin` |
-| POST | `/admin/reservations/{reservation}/status` | `Admin\ReservationController@updateStatus` | `auth`, `admin` |
-| GET/POST/PUT/DELETE | `/admin/menu-items` | `Admin\MenuItemController`（resource） | `auth`, `admin` |
-| GET/POST | `/register` | `Auth\RegisteredController@create|store` | `guest` |
-| GET/POST | `/login` | `Auth\AuthenticatedController@create|store` | `guest` |
-| POST | `/logout` | `Auth\AuthenticatedController@destroy` | `auth` |
+- ファイル名は `store()` のハッシュ名に任せる（衝突なし・日本語/空白ファイル名問題を回避・拡張子は `image` ルール通過済みのもののみ）
+- 保存は `MenuItem` 保存成功後に行う（バリデーション失敗時はファイルを触らない）
+- ファイル削除失敗は `report()` して画面には出さない（DB 状態を優先。孤発ファイルは運用で回収）
+- 検証は `StoreMenuItemRequest` で実施（`image` ルールは finfo による内容判定。拡張子偽装は拒否される）
+- 配信には `php artisan storage:link` が必要（README の起動手順に追加）
 
-- `{reservation}` は `{reservation}`（implicit binding）。`/` は既存 `welcome` へのルート差し替え（`welcome.blade.php` と `public/suika.html` は無変更）。
-- `bootstrap/app.php` の `withMiddleware` にエイリアス `admin` → `EnsureIsAdmin` を登録。
+## 4. 1 日注文上限のドメインロジック
 
-## 6. 認可
-- `EnsureIsAdmin`（`abort(403, '管理者のみがアクセスできます。')`）
-- `ReservationPolicy`: `view` = 本人 or 管理者 / `update`（ステータス変更）= 管理者 / `cancel` = 本人 or 管理者
-- `MenuItemPolicy`: `view` = 誰でも / `create|update|delete` = 管理者
-- ゲストは `/login` へリダイレクト（Laravel 標準 `auth` ミドルウェア）
+### 集計（`ReservationService`）
+```php
+/** 同一日の明細数量合計（キャンセル除く）を商品別に取得 */
+public function usedQuantitiesByItem(string $date): array   // [menu_item_id => used]  // 1 クエリ（groupBy）
 
-## 7. 画面構成（Blade + Vue + Tailwind）
+/** 1 商品分の使用済数量 */
+public function usedQuantityForItem(string $date, int $menuItemId): int
 ```
-resources/views/
-  layouts/app.blade.php        ナビ（予約一覧 / メニュー / 予約する / 管理）+ flash + @vite
-  auth/login.blade.php  auth/register.blade.php
-  reservations/index.blade.php  今後の予約 / 履歴、ステータスバッジ、空状態
-  reservations/create.blade.php Vue <order-form> をマウント
-  reservations/show.blade.php   予約番号・明細・合計・キャンセルボタン
-  menu/index.blade.php          カテゴリ別一覧（公開）
-  admin/reservations/index.blade.php  日付選択 + スロット別残枠 + ステータス操作
-  admin/menu-items/index|create|edit.blade.php + _form partial
-resources/js/
-  app.js                       #order-form があれば Vue をマウント（axios は既存維持）
-  components/OrderForm.vue     数量ステッパー / スロット選択（残枠表示） / 合計金額 / CSRF
+- 集計対象ステータス: `pending` / `confirmed` / `picked_up`（`cancelled` のみ除外）
+  - 既存のスロット枠集計（`usedCapacity`）は `pending` / `confirmed` のまま**変更しない**（意味が異なる: 枠は「未受取の在庫」、日次上限は「その日の提供総数」）
+
+### 予約作成時のチェック（`insertReservation` 内・同一トランザクション）
+1. （既存）スロット枠: `used + requested > slot_capacity` → `SlotFullException`
+2. （新規）商品別日次上限: `quantity > 0` の各行について
+   `usedQuantity[menu_item_id] + quantity > daily_limit` なら `DailyLimitException`
+   - 例外は「該当行の index」「商品名」「上限」「使用済」「残り」を保持
+3. コントローラ側へは `ValidationException::withMessages(["items.{$index}.quantity" => …])` に変換
+   - メッセージ例: `「カレーライス」はこの日の予約上限 10 個のうち 8 個が予約済みです（残り 2 個）。`
+4. 上限なし（`daily_limit === null`）の商品はチェック対象外
+
+### 管理者のステータス変更との関係
+- `pending → confirmed → picked_up` は集計対象のままなので上限は維持される
+- `cancelled` にすると集計から外れ、その分の枠は戻る（既存 `cancel()` で自動的に反映）
+- 管理者がステータスを変更した後に上限を引き下げた場合、**自動キャンセルはしない**（上限は予約受付時のゲート。是正は管理者操作に委ねる）
+
+## 5. `GET /reservations/availability` の拡張
+
+```json
+{
+  "date": "2026-12-24",
+  "capacity": 40,
+  "availability": [{ "slot": "11:00", "capacity": 40, "used": 0, "remaining": 40, "bookable": true }],
+  "items": [
+    { "id": 3, "name": "カレーライス", "daily_limit": 10, "used": 8, "remaining": 2 },
+    { "id": 7, "name": "プリン", "daily_limit": null, "used": 1, "remaining": null }
+  ]
+}
 ```
-- Vue は `props`（`menuItems`, `slots`, `availability`, `errors`）を Blade の `data-*`（`@json`）で受け取る SPA でない構成。スロット変更時は `GET /reservations/availability?date=...` を axios で取得して残枠を反映。
-- `vite.config.js` に `@vitejs/plugin-vue` を追加、依存は `vue` と `@vitejs/plugin-vue` のみ追加。
-- 時刻の一貫性のため `.env` / `.env.example` に `APP_TIMEZONE=Asia/Tokyo` を追加（既存データなし、テストは `:memory:` のため影響なし）。
+- `items` は `is_active = true` の商品のみ（予約フォームに出さない商品は返さない）
+- `remaining` は `daily_limit` が NULL なら `null`（無制限）
+- 既存キー（`date` / `capacity` / `availability`）は変更しない → 既存テストと後方互換
+- 実装: `ReservationService::itemAvailability(string $date): array`
+  - `MenuItem::active()` の一覧 + `usedQuantitiesByItem()` の 1 クエリ結果をマージ（N+1 回避）
+- `ReservationController@availability` と `@create` の両方で `items` を渡す（初回描画でも残数を表示するため）
 
-## 8. バリデーション（FormRequest・日本語メッセージ）
-`StoreReservationRequest`
-- `pickup_date`: `required|date|after_or_equal:today|before_or_equal:` + horizon
-- `pickup_slot`: `required|in:` 設定のスロット
-- `items`: `required|array|min:1|max:5`
-- `items.*.menu_item_id`: `required|integer|distinct|exists:menu_items,id` ＋ Service 側で `is_active` を検証
-- `items.*.quantity`: `required|integer|min:1|max:10`
+## 6. Vue（`OrderForm.vue`）の変更
+| 変更 | 内容 |
+| --- | --- |
+| 新 props | `itemAvailability`（初期値: Blade から）、`availability` 取得時に `items` も更新 |
+| 数量入力の上限 | `max = min(maxQuantity, remaining ?? maxQuantity)`。`remaining === 0` なら入力不可（数量 0 に丸め） |
+| 行内の表示 | 上限ありの商品は「本日 残り n / 上限 m 個」、`remaining === 0` は「本日受付終了」バッジ |
+| サムネイル | 商品名セルに 48px 角（`h-12 w-12 object-cover rounded`）の写真を表示、画像なしは商品名 1 文字のプレースホルダー |
+| 送信可否 | `overDailyLimit`（選択数量が残りを超える行が 1 つでもある）を追加し `canSubmit` に織り込む |
+| 日付変更時 | `refreshAvailability()` で `availability` と `itemAvailability` を同時に更新、上限を超えた数量は丸める |
 
-`MenuItemRequest`（create/update 共用）
-- `name` required max:100 / `category` required in 設定カテゴリ / `price` required integer 0..100000 / `description` nullable max:500 / `is_active` boolean / `sort_order` integer 0..9999
+## 7. 画面（Blade）の変更
+| ファイル | 変更 |
+| --- | --- |
+| `admin/menu-items/_form.blade.php` | 現在の写真サムネイル、`photo` file input、`remove_photo` チェックボックス、`daily_limit` 数値入力（空欄 = 無制限、`min=1 max=9999`） |
+| `admin/menu-items/create.blade.php` / `edit.blade.php` | `enctype="multipart/form-data"` 追加 |
+| `admin/menu-items/index.blade.php` | 写真サムネイル列、上限列（`上限なし` 表示）、参照中削除メッセージは既存のまま |
+| `menu/index.blade.php` | 商品名セルにサムネイル（画像なしはプレースホルダー） |
+| `reservations/create.blade.php` | `data-item-availability` を追加、Vue に渡す |
+| `admin/reservations/index.blade.php` | 「商品別の予約数 / 上限」テーブル（予約済 / 上限 / 残り）を追加 |
+| `reservations/show.blade.php` | 変更なし（明細は既存のまま） |
+| `reservations/_status.blade.php` | 変更なし |
 
-## 9. 排他制御（SQLite の制約を明示）
-1. SQLite は `SELECT ... FOR UPDATE` 非対応 → `lockForUpdate()` は使わない。
-2. 予約作成は `DB::transaction()` 内で「残枠集計 → 挿入」を行い、SQLite の書き込み直列化に依存する。
-3. `database is locked`（`SQLSTATE[HY000] [2094]` 等）は 1 回だけ再試行し、以降は「混み合っています。時間をおいて再度お試しください。」を表示。
-4. 機能テストで「上限ちょうどまで成功 → 超過は拒否」を検証する。
+- 画像なしプレースホルダーは共通 partial `menu-items/_photo.blade.php`（`$item`, `$size`）に集約し、一覧・フォーム・管理画面で使い回す
 
-## 10. エッジケースと対処
+## 8. バリデーション（`StoreMenuItemRequest` の追加）
+```php
+'photo'        => ['nullable', 'image', 'mimes:jpeg,png,webp', 'max:4096'],  // KB
+'remove_photo' => ['nullable', 'boolean'],
+'daily_limit'  => ['nullable', 'integer', 'min:1', 'max:9999'],
+```
+- attributes: `photo` = 写真 / `remove_photo` = 写真削除 / `daily_limit` = 1 日注文上限
+- messages（例）
+  - `photo.image` → 「写真は画像ファイル（JPEG・PNG・WebP）で指定してください。」
+  - `photo.max` → 「写真のサイズは :max KB 以下で指定してください。」
+- `MenuItem::create()` / `update()` には `$request->safe()->except(['photo', 'remove_photo'])` を渡す（UploadedFile をカラムに混ぜない）
+- `daily_limit` は空欄（`null`）を許容するため、フォーム側は `required` にしない
+
+## 9. エッジケースと対処
 | ケース | 対処 |
 | --- | --- |
-| 過去日付 / 締切超過スロット | フォームの選択肢から除外 + サーバー側で拒否 |
-| 全スロット満杯 | フォームに満杯表示、作成不可（エラーは `pickup_slot`） |
-| メニュー 0 件 | 空状態表示、予約フォームは「現在予約できるメニューがありません」 |
-| 非アクティブ商品のリクエスト | Service で拒否（改ざん対策） |
-| 同一商品の重複行 | `distinct` で拒否 |
-| 他人の予約へのアクセス | Policy により 403 |
-| `picked_up` のキャンセル | 遷移マップ外 → 日本語エラー |
-| 参照中メニューの削除 | `restrictOnDelete` の例外を捕捉し「予約履歴があるため削除できません。販売停止にしてください」 |
-| 日付境界（深夜） | `APP_TIMEZONE=Asia/Tokyo` で解消 |
-| 0 円商品 | 価格 0 を許容 |
-| 予約番号採番の衝突 | 最大 5 回リトライ、それでも衝突時は 500 ではなく再試行メッセージ |
+| 画像なしの商品 | プレースホルダー（商品名 1 文字の角丸枠）を出し、`<img>` は出さない |
+| DB にパスがあるがファイルが無い（手動削除等） | `photoUrl()` が `null` を返し、画像なし扱い（壊れた画像・404 を出さない） |
+| `public/storage` シンクが無い | README の起動手順に `php artisan storage:link` を明記。タスク実行時に作成 |
+| 拡張子だけ `.jpg` に偽装した .txt | `image` ルール（finfo による内容判定）で拒否 |
+| 4 MB 超 / 0 バイト | `max:4096` と `image` で拒否（日本語メッセージ） |
+| バリデーション失敗 | ファイルは保存しない（FormRequest で拒否後に保存処理へ進む） |
+| 上限 0 を入れたい | 不可（`min:1`）。受付を止めたい場合は `is_active = false`（販売停止）を使う |
+| 1 予約で上限を超える数量 | 拒否（`items.{index}.quantity` に残り数入りのメッセージ） |
+| 上限超過商品を quantity 0 で除外 | 可能（数量 0 の行は検証・集計対象外） |
+| 同一日の別スロット・別予約に分散 | 日次集計なので合算して判定（スロット枠とは独立） |
+| キャンセル後 | `cancelled` は集計外なので即座に枠が戻る |
+| 管理者が `daily_limit` を引き下げて既存予約が超過 | 自動キャンセルしない。管理者画面の「予約済 / 上限」で超過が見える（超過は赤表示） |
+| 上限 10 に対し `max_quantity_per_item`（10）との関係 | 両方の厳しい方を Vue の `max` に反映、サーバー側でも両方検証 |
+| 過去日の集計 | 予約可能期間は未来のみなので影響しない（集計は日付指定で正確に行う） |
+| 商品削除 | 既存どおり予約履歴がある場合は削除不可。削除できた場合のみ写真ファイルも削除 |
 
-## 11. テスト計画（`php artisan test`）
-- Feature `AuthTest`: 登録 → ログイン → ログアウト、ゲストの `/reservations/create` は `/login` へ
-- Feature `ReservationTest`: 作成成功（合計金額・code）、残枠ちょうどまで成功、超過拒否（日本語メッセージ）、過去スロット拒否、非アクティブ拒否、数量 0 / 11 拒否、締切前キャンセル成功、開始後キャンセル拒否、他人の予約 403
-- Feature `AdminReservationTest`: `pending→confirmed→picked_up` 成功、`picked_up→cancelled` 拒否、非管理者の `/admin/*` は 403
-- Feature `MenuItemAdminTest`: 作成・更新・販売停止、参照中メニューの削除拒否、一般ユーザーの `/admin/menu-items` 403
-- Unit `CafeteriaScheduleTest`: スロット数 7、締切計算（2 時間前境界）、キャンセル可否境界
-- 実行前に各 PHP ファイルで `php -l`、最後に `npm run build`
+## 10. テスト計画（`php artisan test`）
+新規 Feature: `tests/Feature/MenuItemPhotoTest.php`
+- 管理者は写真をアップロードでき、`photo_path` とファイルが保存される（`Storage::fake('public')`）
+  - ⚠️ `UploadedFile::fake()->image()` は画像生成に `gd` を要する。**`createWithContent()` で実 JPEG バイト列を使ってテストする**（`gd` 未導入のため）
+- 不正内容（.jpg にリネームしたテキスト）は `photo` エラーで拒否され、ファイルは保存されない
+- 4 MB 超は拒否
+- 差し替えで旧ファイルが消え、新ファイルだけが残る
+- `remove_photo=1` で `photo_path` が NULL になりファイルも消える
+- 商品削除（参照なし）でファイルも消える
+- 非管理者のアップロードは 403
+- 管理者一覧・公開メニュー一覧に画像 URL（またはプレースホルダー）が反映される
 
-## 12. 成果物ファイル一覧
+新規 Feature: `tests/Feature/DailyLimitTest.php`
+- 上限 5 の商品に 6 個予約 → `items.0.quantity` エラーで拒否、予約は作られない
+- 同一日の別スロットに分散しても合算で拒否
+- 別日は影響しない
+- `picked_up` も算入される（受取済 3 + 新規 3 > 上限 5 なら拒否）
+- `cancelled` は算入されない（キャンセル後は再予約可）
+- `daily_limit = null` の商品は無制限
+- `availability` が `items` を返し、`used` / `remaining` が正しい（無制限は `remaining: null`）
+- 管理者が `daily_limit` を数値 ↔ 空欄（NULL）で更新できる
+- 上限 1 の商品へ 2 品目を混ぜた予約は全体が拒否される（部分成立しない）
+
+既存テストへの追随
+- `MenuItemAdminTest` の作成/更新ペイロードに `daily_limit` を追加（既存ケースの挙動は変わらない）
+- `ReservationTest` は `daily_limit` 未設定（NULL = 無制限）のままなので既存ケースは無変更で通ることを確認
+
+## 11. 成果物ファイル一覧
 ```
-config/cafeteria.php
-database/migrations/xxxx_add_is_admin_to_users_table.php
-database/migrations/xxxx_create_menu_items_table.php
-database/migrations/xxxx_create_reservations_table.php
-database/migrations/xxxx_create_reservation_items_table.php
-database/seeders/DatabaseSeeder.php（管理者・利用者・メニューのシード）
-app/Enums/ReservationStatus.php
-app/Models/{MenuItem,Reservation,ReservationItem}.php、app/Models/User.php（is_admin cast + relations）
-app/Services/{CafeteriaSchedule,ReservationService}.php
-app/Exceptions/SlotFullException.php
-app/Http/Middleware/EnsureIsAdmin.php
-app/Http/Controllers/Auth/{RegisteredController,AuthenticatedController}.php
-app/Http/Controllers/{ReservationController,MenuItemController}.php
-app/Http/Controllers/Admin/{ReservationController,MenuItemController}.php
-app/Http/Requests/{StoreReservationRequest,StoreMenuItemRequest,UpdateReservationStatusRequest}.php
-app/Policies/{ReservationPolicy,MenuItemPolicy}.php
-routes/web.php、bootstrap/app.php（admin エイリアス）
-resources/views/**、resources/js/app.js、resources/js/components/OrderForm.vue
-vite.config.js、package.json（vue / @vitejs/plugin-vue）
-tests/{Feature,Unit}/**、README.md（使い方・起動手順を追記）
+database/migrations/xxxx_add_photo_and_daily_limit_to_menu_items_table.php   (新規)
+app/Models/MenuItem.php                                    (列・accessor 追加)
+app/Exceptions/DailyLimitException.php                     (新規)
+app/Services/ReservationService.php                        (商品別集計・上限チェック・itemAvailability)
+app/Http/Requests/StoreMenuItemRequest.php                 (photo / remove_photo / daily_limit)
+app/Http/Controllers/Admin/MenuItemController.php          (保存・差し替え・削除)
+app/Http/Controllers/ReservationController.php             (create / availability に items)
+resources/views/menu-items/_photo.blade.php                (新規 partial)
+resources/views/admin/menu-items/_form.blade.php           (写真・上限入力)
+resources/views/admin/menu-items/{create,edit}.blade.php   (enctype)
+resources/views/admin/menu-items/index.blade.php           (サムネイル・上限列)
+resources/views/menu/index.blade.php                       (サムネイル)
+resources/views/reservations/create.blade.php              (data-item-availability)
+resources/views/admin/reservations/index.blade.php         (商品別 予約数/上限)
+resources/js/components/OrderForm.vue                      (残数表示・上限・サムネイル)
+resources/js/app.js                                        (props 追加)
+database/factories/MenuItemFactory.php                     (daily_limit / photo_path)
+database/seeders/DatabaseSeeder.php                        (既定上限の設定)
+tests/Feature/{MenuItemPhotoTest,DailyLimitTest}.php       (新規)
+tests/Feature/MenuItemAdminTest.php                        (追随)
+README.md                                                  (storage:link・上限の説明)
 ```
+
+## 12. 移行・運用手順
+1. `php artisan migrate`（列追加のみ。既存データ保持）
+2. `php artisan storage:link`（初回のみ。`public/storage` → `storage/app/public`）
+3. `php artisan db:seed` は既存データを消さないので、上限を反映させる場合は `migrate:fresh --seed` を明示実行
+4. `npm run build`（Vue 変更の反映）
+
+

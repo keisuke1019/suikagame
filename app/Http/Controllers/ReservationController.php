@@ -65,6 +65,7 @@ class ReservationController extends Controller
                 ->get(),
             'selectedDate' => $date,
             'availability' => $this->reservations->availability($date),
+            'itemAvailability' => $this->reservations->itemAvailability($date),
             'minDate' => $this->schedule->earliestDate(),
             'maxDate' => $this->schedule->latestDate(),
             'maxItems' => (int) config('cafeteria.max_items_per_reservation'),
@@ -96,6 +97,7 @@ class ReservationController extends Controller
             'date' => $date,
             'capacity' => $this->schedule->capacity(),
             'availability' => $this->reservations->availability($date),
+            'items' => $this->reservations->itemAvailability($date),
         ]);
     }
 
